@@ -1,9 +1,12 @@
 import os
 import numpy as np
 import re
+import sys
 
-paths = "$1"
-
+# 所有传入的路径，脚本名后面的每个参数
+paths = sys.argv[1:]
+# 示例：打印一下接收到的所有路径
+print("Received species list files:", paths)
 print("开始寻找所有文件的公共物种并进行分组统计...")
 
 # 如果想删除某些大类，把它们的名字写在这里；不想删除时设为 None 或 []

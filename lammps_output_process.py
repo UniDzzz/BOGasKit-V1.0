@@ -1,3 +1,4 @@
+import sys
 import os
 from tqdm import tqdm  # 引入tqdm库
 import pandas as pd
@@ -5,10 +6,14 @@ import numpy as np
 import re
 from scipy.integrate import trapz, simps
 from scipy.ndimage import gaussian_filter1d
+from collections import Counter
 from config import  N_Frame, type_dic
 
-
-work_path = "$1"
+# 获取第一个命令行参数
+if len(sys.argv) < 2:
+    print("Usage: python lammps_output_process.py <work_path>")
+    sys.exit(1)
+work_path = sys.argv[1]
 
 bondfile_name = "bonds.reaxff"
 dumpfile_name = "atominfo.lmp"
@@ -151,8 +156,6 @@ def preprocess_data():
 
 atom_type_dic,list_N_Frame,List_N_Molecular,Dic_N_cluster = preprocess_data()
 
-
-
 def sepcies_statistical_analysis(List_N_Molecular):
     def generate_all_molecules_matrix(List_N_Molecular):
         """
@@ -190,7 +193,6 @@ def sepcies_statistical_analysis(List_N_Molecular):
         # 使用NumPy的where函数将低于阈值的数据点设置为0
         filtered_matrix = np.where(matrix < threshold, 0, matrix)
         return filtered_matrix
-
 
     ###定义Species_statistical_info表格
     #定义分子类别
@@ -270,7 +272,7 @@ def sepcies_statistical_analysis(List_N_Molecular):
     #创建过滤Species_statistical_info的函数，选择稳定性占比为设定阈值以内的分子，该功能选择性使用。
     def filter_top_percent_within_group(df, top_n_percent):
         """
-        对于每种“Group”中，该Group中的分子的Integration_stability权重从大到小排序，
+        对于每种"Group"中，该Group中的分子的Integration_stability权重从大到小排序，
         保留前top_n_percent个数的分子，向下取整。
 
         参数:
@@ -297,20 +299,24 @@ def sepcies_statistical_analysis(List_N_Molecular):
     gs_mo_matrix = gaussian_smoothing(all_molecules_matrix, sigma=2)#################
     all_molecules_matrix_smooth = threshold_filter(gs_mo_matrix, threshold=1)########################################################
     #生成Species_statistical_info_df,并进行排序处理,输出Species_statistical_info.xlsx文件
+    info_path = os.path.join(work_path, "Species_statistical_info.xlsx")
+    info_filter_path = os.path.join(work_path, "Species_statistical_info_filter.xlsx")
+    
     species_statistical_info_df = Species_statistical_info_df(all_molecules_matrix_smooth)
     species_statistical_info_df = species_statistical_info_df.sort_values(by=["Group", "Average_stability"], ascending=[True, False]).reset_index(drop=True)
     species_statistical_info_df_filter = species_statistical_info_df[species_statistical_info_df['Average_stability'] > 2.11]
     species_statistical_info_df_filter = filter_top_percent_within_group(species_statistical_info_df_filter,1) #该df中存放了所有物种过滤后的信息，包括所有元素
-    if os.path.exists(work_path+'Species_statistical_info.xlsx'):
-        print("Hello, Species_statistical_info.xlsx have existed")
+    if not os.path.exists(info_path):
+        species_statistical_info_df.to_excel(info_path, index=False)
     else:
-        species_statistical_info_df.to_excel(work_path+'Species_statistical_info.xlsx',index=False)
-    if os.path.exists(work_path+'Species_statistical_info_filter.xlsx'):
-        print("Hello, Species_statistical_info_filter.xlsx have existed")
-    else:
-        species_statistical_info_df_filter.to_excel(work_path+'Species_statistical_info_filter.xlsx',index=False)
-    return species_statistical_info_df, species_statistical_info_df_filter
+        print(f"{info_path} 已存在，跳过写入。")
 
+    if not os.path.exists(info_filter_path):
+        species_statistical_info_df_filter.to_excel(info_filter_path, index=False)
+    else:
+        print(f"{info_filter_path} 已存在，跳过写入。")
+
+    return species_statistical_info_df, species_statistical_info_df_filter
 
 ## 3.1 输出目标元素的状态跟踪文件：state_trace_data.csv（去除噪声分子版本）,反应网络基于该文件进行分析
 ###处理Dic_N_cluster,函数输入element_type = 1 ，该数值为type_dic中的元素对应的数字
@@ -327,7 +333,7 @@ def capture_target_atom_track_notclean(element_type,atom_type_dic,Dic_N_cluster)
     target_atom_id_list = capture_target_atom_id(element_type,atom_type_dic)
 
     # 检查文件是否存在
-    if os.path.exists(work_path+'state_trace_data.csv'):
+    if os.path.exists(os.path.join(work_path,'state_trace_data.csv')):
         print("Hello, state_trace_data.csv have existed")
     else:
         total_frame_result = [] #用来存放所有目标原子的所有中间状态，该列表将包含长度为len(target_atom_id_list)个小list,每个小List包含N_Frame个分子式。
@@ -340,8 +346,7 @@ def capture_target_atom_track_notclean(element_type,atom_type_dic,Dic_N_cluster)
             total_frame_result.append(result)
 
         total_frame_result_df = pd.DataFrame(total_frame_result)
-        total_frame_result_df.to_csv(work_path+'state_trace_data.csv',index=False)
-
+        total_frame_result_df.to_csv(os.path.join(work_path,'state_trace_data.csv'),index=False)
 
 def capture_target_atom_track_clean(element_type,atom_type_dic,Dic_N_cluster,List_N_Molecular):#过滤掉Spcies_name_noise中的噪声分子，即如果某状态为噪声分子，则该状态取上一个状态的值，如果第一个状态即为噪声分子，则第一个状态可以填该噪声分子。允许噪声进入表格
     a,b = sepcies_statistical_analysis(List_N_Molecular)
@@ -355,7 +360,7 @@ def capture_target_atom_track_clean(element_type,atom_type_dic,Dic_N_cluster,Lis
         return Goal_atom_list
     target_atom_id_list = capture_target_atom_id(element_type,atom_type_dic)
     # 检查文件是否存在
-    if os.path.exists(work_path+'state_trace_data_clean.csv'):
+    if os.path.exists(os.path.join(work_path,'state_trace_data_clean.csv')):
         print("Hello, state_trace_data_clean.csv have existed")
     else:
         total_frame_result = [] 
@@ -376,9 +381,7 @@ def capture_target_atom_track_clean(element_type,atom_type_dic,Dic_N_cluster,Lis
             total_frame_result.append(result)
         
         total_frame_result_df = pd.DataFrame(total_frame_result)
-        total_frame_result_df.to_csv(work_path+'state_trace_data_clean.csv',index=False)
-
-
+        total_frame_result_df.to_csv(os.path.join(work_path,'state_trace_data_clean.csv'),index=False)
 
 def capture_target_atom_track_filter(element_type,atom_type_dic,Dic_N_cluster,List_N_Molecular):#过滤掉Spcies_name_noise中的噪声分子，即如果某状态为噪声分子，则该状态取上一个状态的值，如果第一个状态即为噪声分子，则第一个状态可以填该噪声分子。允许噪声进入表格
     a,b = sepcies_statistical_analysis(List_N_Molecular)
@@ -392,7 +395,7 @@ def capture_target_atom_track_filter(element_type,atom_type_dic,Dic_N_cluster,Li
         return Goal_atom_list
     target_atom_id_list = capture_target_atom_id(element_type,atom_type_dic)
     # 检查文件是否存在
-    if os.path.exists(work_path+'state_trace_data_filter.csv'):
+    if os.path.exists(os.path.join(work_path,'state_trace_data_filter.csv')):
         print("Hello, state_trace_data_filter.csv have existed")
     else:
         total_frame_result = [] 
@@ -416,14 +419,13 @@ def capture_target_atom_track_filter(element_type,atom_type_dic,Dic_N_cluster,Li
             if not first_frame:  # 如果处理了至少一帧（即这不是个完全跳过的原子）
                 total_frame_result.append(result)
         total_frame_result_df = pd.DataFrame(total_frame_result)
-        total_frame_result_df.to_csv(work_path+'state_trace_data_filter.csv',index=False)
+        total_frame_result_df.to_csv(os.path.join(work_path,'state_trace_data_filter.csv'),index=False)
 
 element_type = 1
 capture_target_atom_track_filter(element_type,atom_type_dic,Dic_N_cluster,List_N_Molecular)
 
-
-input_file = os.path.join(work_path，'state_trace_data_filter.csv')
-output_file = os.path.join(work_path，'clean_state_trace_data_filter.csv')
+input_file = os.path.join(work_path,'state_trace_data_filter.csv')
+output_file = os.path.join(work_path,'clean_state_trace_data_filter.csv')
 
 # 根据实际情况调整 sep 参数（如果是逗号分隔则 sep=','）
 # header=None 表示文件中没有行可以作为列名，全部作为数据读取
@@ -452,7 +454,6 @@ for idx, row in df.iloc[1:].iterrows():
 # 将处理后的结果转换为 DataFrame，并写入 csv 文件
 processed_df = pd.DataFrame(processed_rows)
 processed_df.to_csv(output_file, sep=',', header=False, index=False)
-
 
 ####4.继续处理clean_state_trace_data_filter.csv数据################
 df = pd.read_csv(output_file)
@@ -500,7 +501,7 @@ for frame_idx in range(num_frames):
             species_time_matrix[species_to_idx[species], frame_idx] = count
 
 # 保存结果到相同文件夹
-output_dir = os.path.dirname(file_path)
+output_dir = os.path.dirname(work_path)
 
 # 保存species_time_matrix为.npy文件
 matrix_file = os.path.join(output_dir, 'species_time_matrix_initial.npy')
@@ -511,3 +512,80 @@ species_file = os.path.join(output_dir, 'species_list_initial.txt')
 with open(species_file, 'w') as f:
     for species in species_list:
         f.write(f"{species}\n")
+
+print(f"成功处理并保存文件")
+print(f"矩阵维度: {species_time_matrix.shape}")
+print(f"保存位置: {matrix_file}")
+
+####################################################################species_time_matrix_initial.npy############
+# 最后部分的修复代码
+if os.path.exists(output_file):
+    try:
+        # 读取CSV文件
+        df = pd.read_csv(output_file)
+        # 跳过第一行（列名），从第二行开始处理
+        data_rows = df.iloc[1:].values
+        
+        print(f"数据维度: {data_rows.shape}")
+        
+        # 获取所有unique的分子状态
+        all_states = set()
+        for row in data_rows:
+            for state in row:
+                if pd.notna(state):  # 排除NaN值
+                    all_states.add(str(state).strip())
+        
+        species_list = sorted(list(all_states))
+        num_species = len(species_list)
+        num_frames = data_rows.shape[1]  # 应该是30000
+        
+        print(f"发现 {num_species} 种不同的分子状态")
+        print(f"时间帧数: {num_frames}")
+        
+        # 创建物种到索引的映射
+        species_to_idx = {species: idx for idx, species in enumerate(species_list)}
+        
+        # 初始化结果矩阵 (物种数 × 时间帧数)
+        species_time_matrix = np.zeros((num_species, num_frames), dtype=int)
+        
+        # 统计每个时间帧下每种分子状态的数量
+        for frame_idx in range(num_frames):
+            if frame_idx % 5000 == 0:
+                print(f"处理进度: {frame_idx}/{num_frames}")
+            
+            # 获取当前时间帧所有原子的状态
+            frame_states = []
+            for row_idx in range(data_rows.shape[0]):
+                state = data_rows[row_idx, frame_idx]
+                if pd.notna(state):
+                    frame_states.append(str(state).strip())
+            
+            # 统计当前帧每种状态的数量
+            state_counts = Counter(frame_states)
+            
+            # 更新矩阵
+            for species, count in state_counts.items():
+                if species in species_to_idx:
+                    species_time_matrix[species_to_idx[species], frame_idx] = count
+        
+        # 保存结果到相同文件夹
+        output_dir = os.path.dirname(output_file)
+        
+        # 保存species_time_matrix为.npy文件
+        matrix_file = os.path.join(output_dir, 'species_time_matrix_initial.npy')
+        np.save(matrix_file, species_time_matrix)
+        
+        # 同时保存物种列表，方便后续使用
+        species_file = os.path.join(output_dir, 'species_list_initial.txt')
+        with open(species_file, 'w') as f:
+            for species in species_list:
+                f.write(f"{species}\n")
+        
+        print(f"成功处理并保存文件")
+        print(f"矩阵维度: {species_time_matrix.shape}")
+        print(f"保存位置: {matrix_file}")
+        
+    except Exception as e:
+        print(f"处理文件 {output_file} 时出错: {e}")
+else:
+    print(f"文件不存在: {output_file}")
